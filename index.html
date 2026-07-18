@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>YouTube Channel CSV → PDF</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#121212;
+    --panel:#1c1c1c;
+    --panel-border:#2c2c2c;
+    --text:#e8e8e8;
+    --text-dim:#9a9a9a;
+    --magenta:#bc1671;
+    --magenta-hover:#ff2ea0;
+    --accent:#2c2c2c;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    min-height:100vh;
+    background:var(--bg);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:40px 20px;
+  }
+  h1{
+    font-size:1.6rem;
+    margin-bottom:4px;
+  }
+  p.subtitle{
+    color:var(--text-dim);
+    margin-top:0;
+    margin-bottom:28px;
+    text-align:center;
+    max-width:480px;
+  }
+  .card{
+    background:var(--panel);
+    border:1px solid var(--panel-border);
+    border-radius:14px;
+    padding:28px;
+    width:100%;
+    max-width:520px;
+  }
+  .dropzone{
+    border:2px dashed #3a3a3a;
+    border-radius:10px;
+    padding:30px 16px;
+    text-align:center;
+    cursor:pointer;
+    transition:border-color .15s ease, background .15s ease;
+  }
+  .dropzone:hover, .dropzone.dragover{
+    border-color:var(--magenta);
+    background:rgba(233,30,140,0.06);
+  }
+  .dropzone input{display:none;}
+  .dropzone .icon{font-size:2rem;margin-bottom:8px;}
+  .dropzone .filename{
+    margin-top:10px;
+    font-size:0.9rem;
+    color:var(--magenta-hover);
+    word-break:break-all;
+  }
+  .status{
+    margin-top:16px;
+    font-size:0.9rem;
+    color:var(--text-dim);
+    min-height:1.2em;
+  }
+  .status.error{color:#ff6b6b;}
+  .status.ok{color:#4ade80;}
+  button.generate{
+    margin-top:20px;
+    width:100%;
+    padding:14px;
+    border:none;
+    border-radius:8px;
+    background:var(--magenta);
+    color:white;
+    font-size:1rem;
+    font-weight:600;
+    cursor:pointer;
+    transition:background .15s ease, opacity .15s ease;
+  }
+  button.generate:hover:not(:disabled){background:var(--magenta-hover);}
+  button.generate:disabled{
+    opacity:0.4;
+    cursor:not-allowed;
+  }
+  .preview-count{
+    margin-top:14px;
+    font-size:0.85rem;
+    color:var(--text-dim);
+    text-align:center;
+  }
+  .enrich-section{
+    margin-top:22px;
+    padding-top:18px;
+    border-top:1px solid var(--panel-border);
+  }
+  .enrich-toggle{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    font-size:0.9rem;
+    cursor:pointer;
+    user-select:none;
+  }
+  .enrich-toggle input{width:16px;height:16px;accent-color:var(--magenta);}
+  .enrich-details{
+    margin-top:12px;
+    display:none;
+  }
+  .enrich-details.open{display:block;}
+  .enrich-details label{
+    display:block;
+    font-size:0.8rem;
+    color:var(--text-dim);
+    margin-bottom:6px;
+  }
+  .enrich-details input[type="text"], .enrich-details input[type="password"]{
+    width:100%;
+    padding:10px 12px;
+    border-radius:8px;
+    border:1px solid var(--panel-border);
+    background:#0f0f0f;
+    color:var(--text);
+    font-size:0.9rem;
+  }
+  .enrich-note{
+    font-size:0.75rem;
+    color:#666;
+    margin-top:8px;
+    line-height:1.4;
+  }
+  footer{
+    margin-top:30px;
+    font-size:0.75rem;
+    color:#555;
+    text-align:center;
+  }
+</style>
+</head>
+<body>
+
+<h1>YouTube Channel CSV → PDF</h1>
+<p class="subtitle">Upload a CSV with columns <strong>Channel ID, Channel URL, Channel title</strong> and generate a printable PDF of subscribe cards, 5 per row.</p>
+
+<div class="card">
+  <label class="dropzone" id="dropzone">
+    <input type="file" id="fileInput" accept=".csv">
+    <div class="icon">📄</div>
+    <div>Click or drag a CSV file here</div>
+    <div class="filename" id="filename"></div>
+  </label>
+
+  <div class="status" id="status"></div>
+  <div class="preview-count" id="previewCount"></div>
+
+  <div class="enrich-section">
+    <label class="enrich-toggle">
+      <input type="checkbox" id="enrichToggle">
+      Fetch profile pictures &amp; descriptions from YouTube
+    </label>
+    <div class="enrich-details" id="enrichDetails">
+      <label for="apiKeyInput">YouTube Data API v3 key</label>
+      <input type="password" id="apiKeyInput" placeholder="AIza...">
+      <div class="enrich-note">
+        Requires your own free YouTube Data API v3 key (from Google Cloud Console, "YouTube Data API v3" enabled). The key is used only in your browser to call googleapis.com and ytimg.com directly — it is never sent anywhere else. Fetching pictures/descriptions uses your API quota and needs a working internet connection at generate time.
+      </div>
+    </div>
+  </div>
+
+  <button class="generate" id="generateBtn" disabled>Generate PDF</button>
+</div>
+
+<footer>Runs locally in your browser. CSV data is never uploaded anywhere; the optional YouTube lookup talks directly to Google's API.</footer>
+
+<script>
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const filenameEl = document.getElementById('filename');
+const statusEl = document.getElementById('status');
+const previewCountEl = document.getElementById('previewCount');
+const generateBtn = document.getElementById('generateBtn');
+const enrichToggle = document.getElementById('enrichToggle');
+const enrichDetails = document.getElementById('enrichDetails');
+const apiKeyInput = document.getElementById('apiKeyInput');
+
+let channels = []; // { id, url, title }
+
+enrichToggle.addEventListener('change', () => {
+  enrichDetails.classList.toggle('open', enrichToggle.checked);
+});
+
+dropzone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  dropzone.classList.add('dragover');
+});
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropzone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) {
+    fileInput.files = e.dataTransfer.files;
+    handleFile(e.dataTransfer.files[0]);
+  }
+});
+fileInput.addEventListener('change', () => {
+  if (fileInput.files.length) handleFile(fileInput.files[0]);
+});
+
+function setStatus(msg, type) {
+  statusEl.textContent = msg || '';
+  statusEl.className = 'status' + (type ? ' ' + type : '');
+}
+
+function handleFile(file) {
+  filenameEl.textContent = file.name;
+  setStatus('Parsing CSV…');
+  generateBtn.disabled = true;
+  previewCountEl.textContent = '';
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      channels = parseCSV(e.target.result);
+      if (channels.length === 0) {
+        setStatus('No valid rows found. Check your CSV columns.', 'error');
+        return;
+      }
+      setStatus(`Loaded successfully.`, 'ok');
+      previewCountEl.textContent = `${channels.length} channel${channels.length === 1 ? '' : 's'} ready`;
+      generateBtn.disabled = false;
+    } catch (err) {
+      setStatus('Failed to parse CSV: ' + err.message, 'error');
+    }
+  };
+  reader.onerror = () => setStatus('Could not read file.', 'error');
+  reader.readAsText(file);
+}
+
+// Basic CSV parser that handles quoted fields with commas
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (c === '"' && next === '"') { field += '"'; i++; }
+      else if (c === '"') { inQuotes = false; }
+      else { field += c; }
+    } else {
+      if (c === '"') inQuotes = true;
+      else if (c === ',') { row.push(field); field = ''; }
+      else if (c === '\r') { /* skip */ }
+      else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+      else { field += c; }
+    }
+  }
+  if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
+
+  if (rows.length === 0) return [];
+
+  // Detect header
+  const header = rows[0].map(h => h.trim().toLowerCase());
+  let idIdx = header.findIndex(h => h.includes('channel id') || h === 'id');
+  let urlIdx = header.findIndex(h => h.includes('channel url') || h.includes('url'));
+  let titleIdx = header.findIndex(h => h.includes('channel title') || h.includes('title') || h.includes('name'));
+
+  let dataRows = rows;
+  const hasHeader = idIdx !== -1 || urlIdx !== -1 || titleIdx !== -1;
+  if (hasHeader) {
+    dataRows = rows.slice(1);
+  } else {
+    // assume fixed order: Channel ID, Channel URL, Channel title
+    idIdx = 0; urlIdx = 1; titleIdx = 2;
+  }
+  if (urlIdx === -1) urlIdx = 1;
+  if (titleIdx === -1) titleIdx = 2;
+
+  const out = [];
+  for (const r of dataRows) {
+    if (r.length === 1 && r[0].trim() === '') continue;
+    const id = (r[idIdx] || '').trim();
+    let url = (urlIdx !== -1 ? (r[urlIdx] || '') : '').trim();
+    const title = (titleIdx !== -1 ? (r[titleIdx] || '') : '').trim();
+
+    if (!url && id) url = 'https://www.youtube.com/channel/' + id;
+    if (!title && !url) continue;
+
+    out.push({ id, url, title: title || '(untitled channel)', description: '', thumbUrl: '', thumbData: null });
+  }
+  return out;
+}
+
+// Fetch snippet (title override, description, thumbnail URL) for channels with an id,
+// batching up to 50 ids per request as the API allows.
+async function enrichChannels(list, apiKey) {
+  const withId = list.filter(c => c.id);
+  const batches = [];
+  for (let i = 0; i < withId.length; i += 50) batches.push(withId.slice(i, i + 50));
+
+  for (const batch of batches) {
+    const ids = batch.map(c => c.id).join(',');
+    const url = `https://www.googleapis.com/youtube/v3/channels?part=snippet&id=${encodeURIComponent(ids)}&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`YouTube API error (${res.status}): ${body.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    const byId = {};
+    (data.items || []).forEach(item => { byId[item.id] = item.snippet; });
+
+    for (const ch of batch) {
+      const snippet = byId[ch.id];
+      if (!snippet) continue;
+      if (snippet.title) ch.title = snippet.title;
+      ch.description = snippet.description || '';
+      const thumbs = snippet.thumbnails || {};
+      ch.thumbUrl = (thumbs.default || thumbs.medium || thumbs.high || {}).url || '';
+    }
+  }
+
+  // Fetch and base64-encode the thumbnail images, a limited number at a time
+  // (avoids hammering the browser's per-host connection limit on large lists)
+  const CONCURRENCY = 12;
+  const toFetch = list.filter(ch => ch.thumbUrl);
+  let cursor = 0;
+
+  async function fetchOne(ch) {
+    try {
+      const imgRes = await fetch(ch.thumbUrl);
+      const blob = await imgRes.blob();
+      ch.thumbData = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(blob);
+      });
+    } catch (e) {
+      ch.thumbData = null; // fall back to no image for this channel
+    }
+  }
+
+  async function worker() {
+    while (cursor < toFetch.length) {
+      const ch = toFetch[cursor++];
+      await fetchOne(ch);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, toFetch.length) }, worker));
+}
+
+generateBtn.addEventListener('click', async () => {
+  if (!channels.length) return;
+
+  const wantsEnrich = enrichToggle.checked;
+  const apiKey = apiKeyInput.value.trim();
+
+  if (wantsEnrich && !apiKey) {
+    setStatus('Enter a YouTube Data API key, or uncheck the fetch option.', 'error');
+    return;
+  }
+
+  generateBtn.disabled = true;
+  const originalText = generateBtn.textContent;
+
+  try {
+    if (wantsEnrich) {
+      generateBtn.textContent = 'Fetching channel data…';
+      setStatus('Contacting YouTube API…');
+      await enrichChannels(channels, apiKey);
+      setStatus('Channel data fetched.', 'ok');
+    }
+
+    generateBtn.textContent = 'Generating…';
+    await new Promise(r => setTimeout(r, 20));
+    buildPDF(channels, wantsEnrich);
+    setStatus('PDF generated and downloaded.', 'ok');
+  } catch (err) {
+    setStatus('Error: ' + err.message, 'error');
+  } finally {
+    generateBtn.disabled = false;
+    generateBtn.textContent = originalText;
+  }
+});
+
+function buildPDF(data, withEnrichment) {
+  const { jsPDF } = window.jspdf;
+
+  const perRow = 4;
+  const cols = perRow;
+  const pageWidth = 842;
+  const margin = 30;
+  const gap = 14;
+  const cardWidth = (pageWidth - margin * 2 - gap * (cols - 1)) / cols;
+  // Taller cards when we're showing an avatar + description
+  const cardHeight = withEnrichment ? 190 : 110;
+  const rowGap = 20;
+
+  // Fixed page height — large lists span multiple pages instead of one huge page
+  const pageHeight = 1000;
+  const startY = margin + 30;
+  const rowsPerPage = Math.max(1, Math.floor((pageHeight - startY - margin) / (cardHeight + rowGap)));
+  const rowsCount = Math.ceil(data.length / perRow);
+  const pageCount = Math.max(1, Math.ceil(rowsCount / rowsPerPage));
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'pt',
+    format: [pageWidth, pageHeight]
+  });
+
+  function drawPageChrome(pageNum) {
+    doc.setFillColor(18, 18, 18);
+    doc.rect(0, 0, pageWidth, pageHeight, 'F');
+    doc.setTextColor(232, 232, 232);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text("Jane's YouTube Subscriptions", margin, margin + 4);
+    if (pageCount > 1) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(154, 154, 154);
+      doc.text(`Page ${pageNum} of ${pageCount}`, pageWidth - margin, margin + 4, { align: 'right' });
+    }
+  }
+
+  drawPageChrome(1);
+
+  data.forEach((ch, i) => {
+    const col = i % cols;
+    const absRow = Math.floor(i / cols);
+    const page = Math.floor(absRow / rowsPerPage);
+    const localRow = absRow % rowsPerPage;
+
+    if (i > 0 && col === 0 && localRow === 0) {
+      doc.addPage([pageWidth, pageHeight]);
+      drawPageChrome(page + 1);
+    }
+
+    const x = margin + col * (cardWidth + gap);
+    const y = startY + localRow * (cardHeight + rowGap);
+
+    // Card background
+    doc.setFillColor(28, 28, 28);
+    doc.setDrawColor(44, 44, 44);
+    doc.roundedRect(x, y, cardWidth, cardHeight, 8, 8, 'FD');
+
+    let cursorY = y + 16;
+
+    // Avatar (circular clip via elliptical mask)
+    if (withEnrichment) {
+      const avatarSize = 40;
+      const avatarX = x + cardWidth / 2 - avatarSize / 2;
+      if (ch.thumbData) {
+        try {
+          doc.saveGraphicsState();
+          doc.circle(x + cardWidth / 2, cursorY + avatarSize / 2, avatarSize / 2, null);
+          doc.clip();
+          doc.discardPath();
+          doc.addImage(ch.thumbData, 'JPEG', avatarX, cursorY, avatarSize, avatarSize);
+          doc.restoreGraphicsState();
+        } catch (e) {
+          doc.setFillColor(60, 60, 60);
+          doc.circle(x + cardWidth / 2, cursorY + avatarSize / 2, avatarSize / 2, 'F');
+        }
+      } else {
+        doc.setFillColor(60, 60, 60);
+        doc.circle(x + cardWidth / 2, cursorY + avatarSize / 2, avatarSize / 2, 'F');
+      }
+      cursorY += avatarSize + 8;
+    }
+
+    // Title text (wrapped)
+    doc.setTextColor(232, 232, 232);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    const titleLines = doc.splitTextToSize(ch.title, cardWidth - 20);
+    const maxTitleLines = withEnrichment ? 2 : 3;
+    const clippedTitle = titleLines.slice(0, maxTitleLines);
+    doc.text(clippedTitle, x + cardWidth / 2, cursorY + 10, { align: 'center' });
+    cursorY += clippedTitle.length * 12 + 4;
+
+    // Description (only when enriched)
+    if (withEnrichment) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(154, 154, 154);
+      const descText = (ch.description || '').replace(/\s+/g, ' ').trim() || 'No description available.';
+      const descLines = doc.splitTextToSize(descText, cardWidth - 20);
+      const maxDescLines = 4;
+      const clippedDesc = descLines.slice(0, maxDescLines);
+      doc.text(clippedDesc, x + cardWidth / 2, cursorY + 8, { align: 'center' });
+      cursorY += clippedDesc.length * 9 + 6;
+    }
+
+    // Subscribe button
+    const btnWidth = cardWidth - 24;
+    const btnHeight = 26;
+    const btnX = x + 12;
+    const btnY = y + cardHeight - btnHeight - 14;
+
+    doc.setFillColor(188, 22, 113);
+    doc.roundedRect(btnX, btnY, btnWidth, btnHeight, 6, 6, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text('Subscribe', x + cardWidth / 2, btnY + btnHeight / 2 + 4, { align: 'center' });
+
+    // Link annotation on the button
+    doc.link(btnX, btnY, btnWidth, btnHeight, { url: ch.url });
+  });
+
+  doc.save('youtube_channels.pdf');
+}
+</script>
+
+</body>
+</html>
